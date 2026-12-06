@@ -22,6 +22,6 @@ API liveness: `GET /api/health/live`; readiness: `GET /api/health/ready`.
 
 ## Delivery plan
 - **Milestone 1 — Engineering foundation:** MERN TypeScript monorepo, validated configuration, secure API baseline, frontend shell, tests, Docker and CI.
-- **Milestone 2 — Accessibility governance:** tenant-aware workspaces, audit projects, WCAG findings registry, remediation workflow, evidence metadata and retest history.
+- **Milestone 2 — Accessibility governance:** tenant-aware workspaces, audit projects, WCAG findings registry, remediation workflow, evidence metadata and retest history.\n- **Milestone 3 — Structured audit runs:** repeatable manual WCAG checklist assessments, criterion-level outcomes, finding linkage and audit completion controls.\n- **Milestone 4 — Posture intelligence:** explainable portfolio-level scores derived from completed manual checks and unresolved finding severity, with transparent methodology.
 
-Accessibility findings and scores support human review. This project does not claim automated legal compliance certification or replace expert accessibility testing.
+Accessibility findings, assessments and posture scores support human review. This project does not claim automated legal compliance certification or replace expert accessibility testing. See `docs/MILESTONE-3.md` and `docs/MILESTONE-4.md` for feature scope and scoring boundaries.
