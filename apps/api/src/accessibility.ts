@@ -5,6 +5,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import mongoose, { Schema } from "mongoose";
 import { z } from "zod";
 import { env } from "./config/env.js";
+import { calculateAccessibilityPosture } from "./posture.logic.js";
 
 const scrypt=promisify(scryptCallback);
 const roles=["owner","admin","auditor","engineer","viewer"] as const;
@@ -17,7 +18,7 @@ const Organization=model("AccessOrganization",new Schema({name:{type:String,requ
 const Membership=model("AccessMembership",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},userId:{type:Schema.Types.ObjectId,required:true,index:true},role:{type:String,enum:roles,required:true},status:{type:String,enum:["active","suspended"],default:"active"}},{timestamps:true}).index({organizationId:1,userId:1},{unique:true}));
 const Session=model("AccessSession",new Schema({userId:{type:Schema.Types.ObjectId,required:true,index:true},organizationId:{type:Schema.Types.ObjectId,required:true,index:true},tokenHash:{type:String,required:true,unique:true},expiresAt:{type:Date,required:true,index:{expires:0}},revokedAt:Date},{timestamps:true}));
 const Project=model("AccessProject",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},name:{type:String,required:true,trim:true,maxlength:160},description:{type:String,maxlength:2000,default:""},productUrl:{type:String,required:true,maxlength:2048},environment:{type:String,enum:["production","staging","development"],default:"production"},standard:{type:String,enum:["WCAG-2.1-AA","WCAG-2.2-AA","WCAG-2.1-AAA","WCAG-2.2-AAA"],default:"WCAG-2.2-AA"},status:{type:String,enum:["active","paused","completed"],default:"active"},createdBy:{type:Schema.Types.ObjectId,required:true}},{timestamps:true}).index({organizationId:1,status:1}));
-const Finding=model("AccessFinding",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},projectId:{type:Schema.Types.ObjectId,required:true,index:true},title:{type:String,required:true,trim:true,maxlength:180},wcagCriterion:{type:String,required:true,match:/^\d\.\d\.\d$/},principle:{type:String,enum:["perceivable","operable","understandable","robust"],required:true},severity:{type:String,enum:["critical","high","medium","low"],required:true},status:{type:String,enum:["open","triaged","in_progress","ready_for_retest","verified","reopened","accepted_risk"],default:"open"},pageUrl:{type:String,required:true,maxlength:2048},description:{type:String,required:true,maxlength:3000},reproductionSteps:{type:String,maxlength:3000,default:""},impact:{type:String,maxlength:1500,default:""},assigneeId:{type:Schema.Types.ObjectId,default:null},createdBy:{type:Schema.Types.ObjectId,required:true},verifiedAt:Date},{timestamps:true}).index({organizationId:1,projectId:1,status:1,severity:1}));
+const Finding=model("AccessFinding",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},projectId:{type:Schema.Types.ObjectId,required:true,index:true},title:{type:String,required:true,trim:true,maxlength:180},wcagCriterion:{type:String,required:true,match:/^\d\.\d{1,2}\.\d{1,2}$/},principle:{type:String,enum:["perceivable","operable","understandable","robust"],required:true},severity:{type:String,enum:["critical","high","medium","low"],required:true},status:{type:String,enum:["open","triaged","in_progress","ready_for_retest","verified","reopened","accepted_risk"],default:"open"},pageUrl:{type:String,required:true,maxlength:2048},description:{type:String,required:true,maxlength:3000},reproductionSteps:{type:String,maxlength:3000,default:""},impact:{type:String,maxlength:1500,default:""},assigneeId:{type:Schema.Types.ObjectId,default:null},createdBy:{type:Schema.Types.ObjectId,required:true},verifiedAt:Date},{timestamps:true}).index({organizationId:1,projectId:1,status:1,severity:1}));
 const Evidence=model("AccessEvidence",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},findingId:{type:Schema.Types.ObjectId,required:true,index:true},fileName:{type:String,required:true,maxlength:180},mediaType:{type:String,required:true,maxlength:120},referenceUrl:{type:String,required:true,maxlength:2048},sha256:{type:String,match:/^[a-f0-9]{64}$/i},note:{type:String,maxlength:1000,default:""},createdBy:{type:Schema.Types.ObjectId,required:true}},{timestamps:true}));
 const Retest=model("AccessRetest",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},findingId:{type:Schema.Types.ObjectId,required:true,index:true},outcome:{type:String,enum:["pass","fail"],required:true},notes:{type:String,maxlength:2000,default:""},testedBy:{type:Schema.Types.ObjectId,required:true},testedAt:{type:Date,default:Date.now}},{timestamps:true}));
 const Audit=model("AccessAuditEvent",new Schema({organizationId:{type:Schema.Types.ObjectId,required:true,index:true},actorId:{type:Schema.Types.ObjectId,required:true},action:{type:String,required:true},entityType:{type:String,required:true},entityId:{type:String,required:true},metadata:{type:Schema.Types.Mixed,default:{}}},{timestamps:true}));
@@ -26,7 +27,7 @@ const email=z.string().email().max(254).transform(v=>v.toLowerCase());
 const registerSchema=z.object({name:z.string().trim().min(2).max(100),email,password:z.string().min(12).max(128),organizationName:z.string().trim().min(2).max(120)});
 const loginSchema=z.object({email,password:z.string().min(1).max(128)});
 const projectSchema=z.object({name:z.string().trim().min(2).max(160),description:z.string().max(2000).default(""),productUrl:z.string().url().max(2048),environment:z.enum(["production","staging","development"]).default("production"),standard:z.enum(["WCAG-2.1-AA","WCAG-2.2-AA","WCAG-2.1-AAA","WCAG-2.2-AAA"]).default("WCAG-2.2-AA")});
-const findingSchema=z.object({projectId:z.string().regex(/^[a-f\d]{24}$/i),title:z.string().trim().min(3).max(180),wcagCriterion:z.string().regex(/^\d\.\d\.\d$/),principle:z.enum(["perceivable","operable","understandable","robust"]),severity:z.enum(["critical","high","medium","low"]),pageUrl:z.string().url().max(2048),description:z.string().trim().min(5).max(3000),reproductionSteps:z.string().max(3000).default(""),impact:z.string().max(1500).default("")});
+const findingSchema=z.object({projectId:z.string().regex(/^[a-f\d]{24}$/i),title:z.string().trim().min(3).max(180),wcagCriterion:z.string().regex(/^\d\.\d{1,2}\.\d{1,2}$/),principle:z.enum(["perceivable","operable","understandable","robust"]),severity:z.enum(["critical","high","medium","low"]),pageUrl:z.string().url().max(2048),description:z.string().trim().min(5).max(3000),reproductionSteps:z.string().max(3000).default(""),impact:z.string().max(1500).default("")});
 const evidenceSchema=z.object({fileName:z.string().trim().min(1).max(180),mediaType:z.string().trim().min(3).max(120),referenceUrl:z.string().url().max(2048),sha256:z.string().regex(/^[a-f0-9]{64}$/i).optional(),note:z.string().max(1000).default("")}).refine(v=>{try{const u=new URL(v.referenceUrl);return u.protocol==="https:"&&!u.username&&!u.password;}catch{return false;}},{message:"Evidence references must be HTTPS URLs without embedded credentials"});
 const idSchema=z.string().regex(/^[a-f\d]{24}$/i);
 function digest(v:string){return createHash("sha256").update(v).digest("hex");}
@@ -101,7 +102,7 @@ const AuditRun=model("AccessAuditRun",new Schema({
  auditorId:{type:Schema.Types.ObjectId,required:true},
  startedAt:Date,completedAt:Date,
  checks:[{
-  criterion:{type:String,required:true,match:/^\d\.\d\.\d$/},
+  criterion:{type:String,required:true,match:/^\d\.\d{1,2}\.\d{1,2}$/},
   principle:{type:String,enum:["perceivable","operable","understandable","robust"],required:true},
   title:{type:String,required:true,maxlength:180},
   result:{type:String,enum:["not_tested","pass","fail","not_applicable"],default:"not_tested"},
@@ -113,7 +114,7 @@ const auditRunSchema=z.object({
  projectId:idSchema,
  title:z.string().trim().min(3).max(160),
  checks:z.array(z.object({
-  criterion:z.string().regex(/^\d\.\d\.\d$/),
+  criterion:z.string().regex(/^\d\.\d{1,2}\.\d{1,2}$/),
   principle:z.enum(["perceivable","operable","understandable","robust"]),
   title:z.string().trim().min(3).max(180)
  }).strict()).min(1).max(80)
@@ -143,7 +144,7 @@ router.post("/audit-runs",permit("owner","admin","auditor"),async(req:AuthReques
  return res.status(201).json(run);
 });
 router.patch("/audit-runs/:id/checks/:criterion",permit("owner","admin","auditor","engineer"),async(req:AuthRequest,res)=>{
- const p=req.principal!,id=idSchema.parse(req.params.id),criterion=z.string().regex(/^\d\.\d\.\d$/).parse(req.params.criterion),v=auditCheckUpdateSchema.parse(req.body);
+ const p=req.principal!,id=idSchema.parse(req.params.id),criterion=z.string().regex(/^\d\.\d{1,2}\.\d{1,2}$/).parse(req.params.criterion),v=auditCheckUpdateSchema.parse(req.body);
  const run=await AuditRun.findOne({_id:id,organizationId:p.organizationId,status:{$ne:"completed"}});
  if(!run)return res.status(404).json({error:{code:"AUDIT_RUN_NOT_FOUND",message:"Open audit run not found"}});
  const check=run.checks.find((item:any)=>item.criterion===criterion);
@@ -172,14 +173,6 @@ router.post("/audit-runs/:id/complete",permit("owner","admin","auditor"),async(r
 });
 
 
-export function calculateAccessibilityPosture(input:{passed:number;failed:number;critical:number;high:number;medium:number;low:number}){
- const assessed=input.passed+input.failed;
- if(assessed===0)return {score:null as number|null,band:"unassessed",assessedChecks:0,passRate:null as number|null,findingPenalty:0};
- const passRate=Math.round(input.passed/assessed*100);
- const findingPenalty=Math.min(60,input.critical*18+input.high*10+input.medium*5+input.low*2);
- const score=Math.max(0,Math.min(100,passRate-findingPenalty));
- return {score,band:score>=85?"strong":score>=65?"moderate":score>=40?"elevated":"critical",assessedChecks:assessed,passRate,findingPenalty};
-}
 router.get("/assurance/overview",permit("owner","admin","auditor","engineer","viewer"),async(req:AuthRequest,res)=>{
  const organizationId=new mongoose.Types.ObjectId(req.principal!.organizationId);
  const [projects,findingGroups,checkGroups]=await Promise.all([
