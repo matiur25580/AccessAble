@@ -25,3 +25,11 @@ API liveness: `GET /api/health/live`; readiness: `GET /api/health/ready`.
 - **Milestone 2 — Accessibility governance:** tenant-aware workspaces, audit projects, WCAG findings registry, remediation workflow, evidence metadata and retest history.
 
 Accessibility findings and scores support human review. This project does not claim automated legal compliance certification or replace expert accessibility testing.
+
+## Milestone 3 — structured accessibility assessment campaigns
+
+- Create tenant-scoped, project-linked assessment campaigns with explicit scope and a bounded criterion checklist.
+- Record human test outcomes per criterion: pass, fail, not applicable or not tested.
+- Track test coverage separately from conformance percentage; not-applicable items are excluded from the conformance denominator.
+- Enforce campaign lifecycle and require every criterion to be tested or marked not applicable before completion.
+- Link a criterion to a finding only when the finding belongs to the same tenant and project. All mutations are audit logged.
