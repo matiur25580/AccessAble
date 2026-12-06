@@ -170,3 +170,43 @@ router.post("/audit-runs/:id/complete",permit("owner","admin","auditor"),async(r
  await audit(p,"audit_run.completed","audit_run",String(run._id),{passed:run.checks.filter((c:any)=>c.result==="pass").length,failed:run.checks.filter((c:any)=>c.result==="fail").length,notApplicable:run.checks.filter((c:any)=>c.result==="not_applicable").length});
  return res.json(run);
 });
+
+
+export function calculateAccessibilityPosture(input:{passed:number;failed:number;critical:number;high:number;medium:number;low:number}){
+ const assessed=input.passed+input.failed;
+ if(assessed===0)return {score:null as number|null,band:"unassessed",assessedChecks:0,passRate:null as number|null,findingPenalty:0};
+ const passRate=Math.round(input.passed/assessed*100);
+ const findingPenalty=Math.min(60,input.critical*18+input.high*10+input.medium*5+input.low*2);
+ const score=Math.max(0,Math.min(100,passRate-findingPenalty));
+ return {score,band:score>=85?"strong":score>=65?"moderate":score>=40?"elevated":"critical",assessedChecks:assessed,passRate,findingPenalty};
+}
+router.get("/assurance/overview",permit("owner","admin","auditor","engineer","viewer"),async(req:AuthRequest,res)=>{
+ const organizationId=new mongoose.Types.ObjectId(req.principal!.organizationId);
+ const [projects,findingGroups,checkGroups]=await Promise.all([
+  Project.find({organizationId}).sort({updatedAt:-1}).limit(200).select("name standard status productUrl updatedAt").lean(),
+  Finding.aggregate([
+   {$match:{organizationId,status:{$nin:["verified","accepted_risk"]}}},
+   {$group:{_id:"$projectId",critical:{$sum:{$cond:[{$eq:["$severity","critical"]},1,0]}},high:{$sum:{$cond:[{$eq:["$severity","high"]},1,0]}},medium:{$sum:{$cond:[{$eq:["$severity","medium"]},1,0]}},low:{$sum:{$cond:[{$eq:["$severity","low"]},1,0]}},open:{$sum:1}}}
+  ]),
+  AuditRun.aggregate([
+   {$match:{organizationId,status:"completed"}},
+   {$unwind:"$checks"},
+   {$group:{_id:"$projectId",passed:{$sum:{$cond:[{$eq:["$checks.result","pass"]},1,0]}},failed:{$sum:{$cond:[{$eq:["$checks.result","fail"]},1,0]}},notApplicable:{$sum:{$cond:[{$eq:["$checks.result","not_applicable"]},1,0]}},completedRuns:{$addToSet:"$_id"}}}
+  ])
+ ]);
+ const findingMap=new Map(findingGroups.map((g:any)=>[String(g._id),g]));
+ const checkMap=new Map(checkGroups.map((g:any)=>[String(g._id),g]));
+ const items=projects.map((project:any)=>{
+  const f=findingMap.get(String(project._id))||{critical:0,high:0,medium:0,low:0,open:0};
+  const c=checkMap.get(String(project._id))||{passed:0,failed:0,notApplicable:0,completedRuns:[]};
+  const posture=calculateAccessibilityPosture({passed:c.passed,failed:c.failed,critical:f.critical,high:f.high,medium:f.medium,low:f.low});
+  return {projectId:String(project._id),name:project.name,standard:project.standard,status:project.status,updatedAt:project.updatedAt,findings:{open:f.open,critical:f.critical,high:f.high,medium:f.medium,low:f.low},audits:{completedRuns:c.completedRuns.length,passed:c.passed,failed:c.failed,notApplicable:c.notApplicable},posture};
+ }).sort((a:any,b:any)=>(a.posture.score===null?101:a.posture.score)-(b.posture.score===null?101:b.posture.score));
+ const assessed=items.filter((i:any)=>i.posture.score!==null);
+ return res.json({
+  methodology:"Posture score = pass rate from completed manual checklist checks minus a capped unresolved-finding penalty (critical 18, high 10, medium 5, low 2 points each; maximum penalty 60). Not-applicable checks are excluded from pass rate.",
+  scope:{projectsAnalyzed:items.length,capped:items.length===200,assessedProjects:assessed.length},
+  summary:{openFindings:items.reduce((n:number,i:any)=>n+i.findings.open,0),criticalFindings:items.reduce((n:number,i:any)=>n+i.findings.critical,0),completedAuditRuns:items.reduce((n:number,i:any)=>n+i.audits.completedRuns,0),averagePosture:assessed.length?Math.round(assessed.reduce((n:number,i:any)=>n+i.posture.score,0)/assessed.length):null},
+  items
+ });
+});
