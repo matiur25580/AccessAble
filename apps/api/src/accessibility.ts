@@ -6,6 +6,8 @@ import mongoose, { Schema } from "mongoose";
 import { z } from "zod";
 import { env } from "./config/env.js";
 
+export { calculateAccessibilityPosture };
+
 const scrypt=promisify(scryptCallback);
 const roles=["owner","admin","auditor","engineer","viewer"] as const;
 type Role=typeof roles[number];
