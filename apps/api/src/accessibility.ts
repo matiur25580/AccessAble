@@ -90,3 +90,83 @@ router.get("/audit",permit("owner","admin"),async(req:AuthRequest,res)=>{
  return res.json({items,page,total,pages:Math.ceil(total/25)});
 });
 export const accessibilityRouter=router;
+
+
+const AuditRun=model("AccessAuditRun",new Schema({
+ organizationId:{type:Schema.Types.ObjectId,required:true,index:true},
+ projectId:{type:Schema.Types.ObjectId,required:true,index:true},
+ title:{type:String,required:true,trim:true,maxlength:160},
+ standard:{type:String,enum:["WCAG-2.1-AA","WCAG-2.2-AA","WCAG-2.1-AAA","WCAG-2.2-AAA"],required:true},
+ status:{type:String,enum:["draft","in_progress","completed"],default:"draft"},
+ auditorId:{type:Schema.Types.ObjectId,required:true},
+ startedAt:Date,completedAt:Date,
+ checks:[{
+  criterion:{type:String,required:true,match:/^\d\.\d\.\d$/},
+  principle:{type:String,enum:["perceivable","operable","understandable","robust"],required:true},
+  title:{type:String,required:true,maxlength:180},
+  result:{type:String,enum:["not_tested","pass","fail","not_applicable"],default:"not_tested"},
+  notes:{type:String,maxlength:1500,default:""},
+  findingId:{type:Schema.Types.ObjectId,default:null}
+ }]
+},{timestamps:true}).index({organizationId:1,projectId:1,createdAt:-1}));
+const auditRunSchema=z.object({
+ projectId:idSchema,
+ title:z.string().trim().min(3).max(160),
+ checks:z.array(z.object({
+  criterion:z.string().regex(/^\d\.\d\.\d$/),
+  principle:z.enum(["perceivable","operable","understandable","robust"]),
+  title:z.string().trim().min(3).max(180)
+ }).strict()).min(1).max(80)
+}).strict();
+const auditCheckUpdateSchema=z.object({
+ result:z.enum(["not_tested","pass","fail","not_applicable"]),
+ notes:z.string().max(1500).default(""),
+ findingId:idSchema.nullable().optional()
+}).strict();
+router.get("/audit-runs",async(req:AuthRequest,res)=>{
+ const p=req.principal!,page=Math.max(1,Number(req.query.page)||1),limit=Math.min(50,Math.max(1,Number(req.query.limit)||20));
+ const [items,total]=await Promise.all([
+  AuditRun.find({organizationId:p.organizationId}).sort({updatedAt:-1}).skip((page-1)*limit).limit(limit).lean(),
+  AuditRun.countDocuments({organizationId:p.organizationId})
+ ]);
+ return res.json({items,page,limit,total,pages:Math.ceil(total/limit)});
+});
+router.post("/audit-runs",permit("owner","admin","auditor"),async(req:AuthRequest,res)=>{
+ const p=req.principal!,v=auditRunSchema.parse(req.body);
+ const project=await Project.findOne({_id:v.projectId,organizationId:p.organizationId,status:"active"}).select("_id standard");
+ if(!project)return res.status(404).json({error:{code:"PROJECT_NOT_FOUND",message:"Active audit project not found in this workspace"}});
+ const run=await AuditRun.create({
+  organizationId:p.organizationId,projectId:project._id,title:v.title,standard:project.standard,auditorId:p.userId,
+  checks:v.checks.map(c=>({...c,result:"not_tested",notes:"",findingId:null}))
+ });
+ await audit(p,"audit_run.created","audit_run",String(run._id),{projectId:String(project._id),checkCount:v.checks.length});
+ return res.status(201).json(run);
+});
+router.patch("/audit-runs/:id/checks/:criterion",permit("owner","admin","auditor","engineer"),async(req:AuthRequest,res)=>{
+ const p=req.principal!,id=idSchema.parse(req.params.id),criterion=z.string().regex(/^\d\.\d\.\d$/).parse(req.params.criterion),v=auditCheckUpdateSchema.parse(req.body);
+ const run=await AuditRun.findOne({_id:id,organizationId:p.organizationId,status:{$ne:"completed"}});
+ if(!run)return res.status(404).json({error:{code:"AUDIT_RUN_NOT_FOUND",message:"Open audit run not found"}});
+ const check=run.checks.find((item:any)=>item.criterion===criterion);
+ if(!check)return res.status(404).json({error:{code:"CHECK_NOT_FOUND",message:"Audit criterion not found"}});
+ if(v.findingId){
+  const finding=await Finding.findOne({_id:v.findingId,organizationId:p.organizationId,projectId:run.projectId});
+  if(!finding)return res.status(404).json({error:{code:"FINDING_NOT_FOUND",message:"Linked finding must belong to this workspace and audit project"}});
+ }
+ check.result=v.result;check.notes=v.notes;check.findingId=v.findingId??null;
+ if(run.status==="draft"){run.status="in_progress";run.startedAt=new Date();}
+ await run.save();
+ await audit(p,"audit_run.check_updated","audit_run",String(run._id),{criterion,result:v.result,hasFinding:Boolean(v.findingId)});
+ return res.json(run);
+});
+router.post("/audit-runs/:id/complete",permit("owner","admin","auditor"),async(req:AuthRequest,res)=>{
+ const p=req.principal!,id=idSchema.parse(req.params.id);
+ const run=await AuditRun.findOne({_id:id,organizationId:p.organizationId,status:{$ne:"completed"}});
+ if(!run)return res.status(404).json({error:{code:"AUDIT_RUN_NOT_FOUND",message:"Open audit run not found"}});
+ const pending=run.checks.filter((c:any)=>c.result==="not_tested").length;
+ if(pending)return res.status(409).json({error:{code:"AUDIT_CHECKS_PENDING",message:"Every checklist item must be assessed before completing the audit",pending}});
+ const failures=run.checks.filter((c:any)=>c.result==="fail"&&!c.findingId).length;
+ if(failures)return res.status(409).json({error:{code:"FINDINGS_REQUIRED",message:"Every failed criterion must link to a finding",unlinkedFailures:failures}});
+ run.status="completed";run.completedAt=new Date();await run.save();
+ await audit(p,"audit_run.completed","audit_run",String(run._id),{passed:run.checks.filter((c:any)=>c.result==="pass").length,failed:run.checks.filter((c:any)=>c.result==="fail").length,notApplicable:run.checks.filter((c:any)=>c.result==="not_applicable").length});
+ return res.json(run);
+});
