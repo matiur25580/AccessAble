@@ -5,6 +5,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import mongoose, { Schema } from "mongoose";
 import { z } from "zod";
 import { env } from "./config/env.js";
+import { calculateAccessibilityPosture } from "./posture.logic.js";
 
 export { calculateAccessibilityPosture };
 
