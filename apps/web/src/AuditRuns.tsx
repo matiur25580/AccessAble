@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 type Project={_id:string;name:string;standard:string};
 type Finding={_id:string;title:string;wcagCriterion:string};
 type Check={criterion:string;principle:string;title:string;result:string;notes:string;findingId?:string|null};
@@ -21,7 +21,7 @@ export default function AuditRuns({token,projects,findings}:{token:string;projec
  const api=useCallback(async(path:string,init:RequestInit={})=>{const r=await fetch(API+path,{...init,headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`,...init.headers}});if(!r.ok){const b=await r.json().catch(()=>({}));throw new Error(b.error?.message||"Request failed");}return r.status===204?null:r.json();},[token]);
  const load=useCallback(async()=>{try{const d=await api("/audit-runs?limit=50");setRuns(d.items);setError("");}catch(e){setError(e instanceof Error?e.message:"Unable to load audit runs");}},[api]);
  useEffect(()=>{void load();},[load]);
- async function create(e:React.FormEvent){e.preventDefault();setBusy(true);try{await api("/audit-runs",{method:"POST",body:JSON.stringify({projectId,title,checks:TEMPLATE.map(([criterion,principle,name])=>({criterion,principle,title:name}))})});setTitle("");await load();}catch(e){setError(e instanceof Error?e.message:"Unable to create audit");}finally{setBusy(false);}}
+ async function create(e:FormEvent){e.preventDefault();setBusy(true);try{await api("/audit-runs",{method:"POST",body:JSON.stringify({projectId,title,checks:TEMPLATE.map(([criterion,principle,name])=>({criterion,principle,title:name}))})});setTitle("");await load();}catch(e){setError(e instanceof Error?e.message:"Unable to create audit");}finally{setBusy(false);}}
  async function update(run:Run,check:Check,result:string,findingId:string|null){try{await api(`/audit-runs/${run._id}/checks/${check.criterion}`,{method:"PATCH",body:JSON.stringify({result,notes:check.notes||"",findingId})});await load();}catch(e){setError(e instanceof Error?e.message:"Unable to update check");}}
  async function complete(run:Run){try{await api(`/audit-runs/${run._id}/complete`,{method:"POST",body:"{}"});await load();}catch(e){setError(e instanceof Error?e.message:"Unable to complete audit");}}
  return <section className="panel" id="audit-runs"><div className="section-head"><div><small>REPEATABLE HUMAN-LED ASSESSMENTS</small><h2>Structured audit runs</h2></div><span className="status">{runs.length} runs</span></div>
