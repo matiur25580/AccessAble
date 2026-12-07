@@ -61,6 +61,7 @@ router.patch("/findings/:id",permit("owner","admin","auditor","engineer"),async(
  const v=z.object({title:z.string().trim().min(3).max(180).optional(),severity:z.enum(["critical","high","medium","low"]).optional(),description:z.string().min(5).max(3000).optional(),reproductionSteps:z.string().max(3000).optional(),impact:z.string().max(1500).optional(),assigneeId:z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(),status:z.enum(["open","triaged","in_progress","ready_for_retest","verified","reopened","accepted_risk"]).optional()}).strict().parse(req.body);
  const current=await Finding.findOne({_id:id,organizationId:p.organizationId});
  if(!current)return res.status(404).json({error:{code:"FINDING_NOT_FOUND",message:"Finding not found"}});
+ if(v.assigneeId&&!await Membership.exists({organizationId:p.organizationId,userId:v.assigneeId,status:"active"}))return res.status(400).json({error:{code:"INVALID_ASSIGNEE",message:"Assignee must be an active member of this workspace"}});
  if(v.status){
   const transitions:Record<string,string[]>={open:["triaged","accepted_risk"],triaged:["in_progress","accepted_risk"],in_progress:["ready_for_retest","accepted_risk"],ready_for_retest:[],verified:["reopened"],reopened:["triaged","in_progress","accepted_risk"],accepted_risk:["reopened"]};
   if(v.status==="verified")return res.status(409).json({error:{code:"RETEST_REQUIRED",message:"A finding can only be verified by a passing retest"}});
