@@ -29,6 +29,10 @@ Accessibility findings, assessments and posture scores support human review. Thi
 
 ---
 
+## API and security references
+- [API reference](docs/API.md)
+- [Security test matrix and prioritized coverage gaps](docs/security-test-matrix.md)
+
 ## Enterprise project guide
 
 ### Product positioning
