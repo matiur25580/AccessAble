@@ -15,6 +15,7 @@ integration("AccessAble tenant and session integration", () => {
 
   beforeEach(async () => {
     await mongoose.connection.dropDatabase();
+    await Promise.all(mongoose.modelNames().map((name) => mongoose.model(name).createIndexes()));
   });
 
   afterAll(async () => {
